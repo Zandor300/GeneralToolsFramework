@@ -10,16 +10,18 @@ import UIKit
 
 public class NetworkActivityHandler {
 
-    static var count: Int = 0
+    /// Guards `count`. Requests push from the thread that starts them and pop from URLSession's delegate queue, so
+    /// `count` is changed from several threads at once.
+    private static let lock = NSLock()
+    /// The number of running network activities. Only read it under `lock`, or when nothing pushes or pops.
+    private(set) static var count: Int = 0
 
     public static func pushNetworkActivity() {
-        count += 1
-        updateActivityIndicator()
+        updateActivityIndicator(changingCountBy: 1)
     }
 
     public static func popNetworkActivity() {
-        count -= 1
-        updateActivityIndicator()
+        updateActivityIndicator(changingCountBy: -1)
     }
 
     /// `UIApplication.shared` is unavailable in app extensions, so it's looked up at runtime instead.
@@ -29,17 +31,23 @@ public class NetworkActivityHandler {
         return UIApplication.perform(NSSelectorFromString("sharedApplication"))?.takeUnretainedValue() as? UIApplication
     }
 
-    private static func updateActivityIndicator() {
+    private static func updateActivityIndicator(changingCountBy change: Int) {
+        lock.lock()
+        count += change
+        let newCount = count
+        lock.unlock()
+
+        if newCount < 0 {
+            assertionFailure("Count is below 0. You used one too many popNetworkActivity()")
+        }
+
         #if !targetEnvironment(macCatalyst)
         DispatchQueue.main.async {
-            if count > 0 {
-                sharedApplication?.isNetworkActivityIndicatorVisible = true
-            } else {
-                sharedApplication?.isNetworkActivityIndicatorVisible = false
-                if count < 0 {
-                    assertionFailure("Count is below 0. You used one too many popNetworkActivity()")
-                }
-            }
+            // Read the count again, since updates scheduled earlier can run after later ones changed it.
+            lock.lock()
+            let isActive = count > 0
+            lock.unlock()
+            sharedApplication?.isNetworkActivityIndicatorVisible = isActive
         }
         #endif
     }

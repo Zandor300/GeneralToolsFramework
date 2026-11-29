@@ -121,6 +121,9 @@ open class BaseAPI {
 
         let postContentString = generatePostContentString(postContent: postContent)
         if postContentString == nil {
+            #if os(iOS)
+            NetworkActivityHandler.popNetworkActivity()
+            #endif
             onError(.postContentInvalid)
             return
         }
